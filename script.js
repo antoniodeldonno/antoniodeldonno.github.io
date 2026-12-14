@@ -1,3 +1,39 @@
+(() => {
+  // Use exactly the same pixels and timestamps in the worker and the sliced fallback.
+  const fractalKinds=['mandelbrot','julia','hyperbolic'];
+  function hueToRgb(p0,q0,tc){if(tc<0)tc+=6;if(tc>6)tc-=6;if(tc<1)return p0+(q0-p0)*6*tc;if(tc<3)return q0;if(tc<4)return p0+(q0-p0)*(4-tc);return p0;}
+  function paintRows(data,w,h,now,fractalKind,first,last){
+    const t=now/1000,maxIter=48,zoom=1.05+.08*Math.sin(t*.18),kind=fractalKinds[fractalKind];
+    const cJReal=-.79+Math.sin(t*.12)*.08,cJImag=.15+Math.cos(t*.1)*.07;
+    const divisor=w*.30*zoom;
+    for(let py=first;py<last;py++){
+      const sy=(py-h*.5)/divisor;
+      for(let px=0;px<w;px++){
+        const i=(py*w+px)*4, sx=(px-w*.52)/divisor;
+        let zx,zy,cx,cy;
+        if(kind==='julia'){zx=sx;zy=sy;cx=cJReal;cy=cJImag;}
+        else if(kind==='hyperbolic'){const rr=Math.hypot(sx,sy),aa=Math.atan2(sy,sx)+t*.025;cx=1.46*Math.tanh(rr*.72)*Math.cos(aa);cy=1.46*Math.tanh(rr*.72)*Math.sin(aa);zx=sx*.52;zy=sy*.52;}
+        else {zx=0;zy=0;cx=sx-.54;cy=sy;}
+        let iter=0;
+        for(;iter<maxIter&&zx*zx+zy*zy<4;iter++){const xx=zx*zx-zy*zy+cx;zy=2*zx*zy+cy;zx=xx;}
+        if(iter===maxIter){data[i+3]=0;continue;}
+        const hue=(fractalKind*112+iter*8.8+t*9+Math.hypot(sx,sy)*18)%360, light=48+Math.min(25,iter*.6), alpha=Math.min(150,20+iter*3.2);
+        const h0=hue/60,s0=.92,l0=light/100;
+        const q=l0<.5?l0*(1+s0):l0+s0-l0*s0,p=2*l0-q;
+        data[i]=Math.round(hueToRgb(p,q,h0+2)*255);data[i+1]=Math.round(hueToRgb(p,q,h0)*255);data[i+2]=Math.round(hueToRgb(p,q,h0-2)*255);data[i+3]=Math.round(alpha);
+      }
+    }
+  }
+  if(typeof document==='undefined'){
+    self.onmessage=({data})=>{
+      const {pixels,w,h,now,kind}=data;
+      paintRows(pixels,w,h,now,kind,0,h);
+      self.postMessage(data,[pixels.buffer]);
+    };
+    return;
+  }
+  const scriptURL=document.currentScript?.src;
+
 /* All original links, photographs and EmailJS configuration are retained. */
 (() => {
   'use strict';
@@ -83,8 +119,11 @@
     function playback(){
       clearInterval(timer);timer=null;
       const staticMode=reduced.matches||body.classList.contains('sobrio-mode');
-      pause.textContent=staticMode?'Slideshow paused · manual navigation':userPaused?'Play slideshow':'Pause slideshow';
-      pause.setAttribute('aria-pressed',String(userPaused||staticMode));pause.disabled=staticMode;
+      const label=staticMode?'Slideshow paused · manual navigation':userPaused?'Play slideshow':'Pause slideshow';
+      if(pause.textContent!==label)pause.textContent=label;
+      const pressed=String(userPaused||staticMode);
+      if(pause.getAttribute('aria-pressed')!==pressed)pause.setAttribute('aria-pressed',pressed);
+      if(pause.disabled!==staticMode)pause.disabled=staticMode;
       if(inView&&!userPaused&&!staticMode&&(!hovering||explicitPlay)&&(!focused||explicitPlay)&&!document.hidden&&!document.getElementById('thoughts-room').open){timer=setInterval(()=>show(requested+1),6500);}
     }
     async function show(n){
@@ -93,9 +132,18 @@
       const token=++navigationToken,target=requested,img=load(target);
       try { await img.decode(); } catch {}
       if(token!==navigationToken)return;
+      const previous=index;
       index=target;load(index+1);load(index-1);
-      [...slides.children].forEach((slide,i)=>{slide.classList.toggle('active',i===index);slide.setAttribute('aria-hidden',String(i!==index));});
-      [...dots.children].forEach((dot,i)=>{dot.classList.toggle('active',i===index);dot.setAttribute('aria-pressed',String(i===index));});
+      if(previous!==index){
+        // Only the outgoing and incoming slides and their controls change.
+        for(const i of [previous,index]){
+          const active=i===index,slide=slides.children[i],dot=dots.children[i];
+          slide.classList.toggle('active',active);
+          slide.setAttribute('aria-hidden',String(!active));
+          dot.classList.toggle('active',active);
+          dot.setAttribute('aria-pressed',String(active));
+        }
+      }
       playback();
     }
     if ('IntersectionObserver' in window) {const preloadPhotos=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){load(0);preloadPhotos.disconnect();}},{rootMargin:'600px'});preloadPhotos.observe(gallery);} else load(0);
@@ -201,10 +249,15 @@ function initMathematicalMotion() {
   });
 
   const TAU = Math.PI * 2;
-  function colorFor(spec, alpha){
-    const raw = spec.color.replace('#','');
-    const r = parseInt(raw.slice(0,2),16), g = parseInt(raw.slice(2,4),16), b = parseInt(raw.slice(4,6),16);
-    return 'rgba('+r+','+g+','+b+','+alpha+')';
+  // The palette and alpha values are fixed across frames.
+  for(const spec of Object.values(motifMap)){
+    const rgb=parseInt(spec.color.slice(1),16);
+    spec.rgb=[rgb>>16,(rgb>>8)&255,rgb&255].join(',');
+    spec.colours=new Map();
+  }
+  function colorFor(spec,alpha){
+    if(!spec.colours.has(alpha))spec.colours.set(alpha,'rgba('+spec.rgb+','+alpha+')');
+    return spec.colours.get(alpha);
   }
   function prep(ctx){
     ctx.clearRect(0,0,360,240);
@@ -214,6 +267,8 @@ function initMathematicalMotion() {
     ctx.lineJoin = 'round';
   }
   function finish(ctx){ctx.restore();}
+  const orbitSamples=[];
+  for(let t=0;t<=TAU+.08;t+=.08)orbitSamples.push([Math.cos(t),Math.sin(t)]);
   function drawOrbit(item, phase){
     const ctx=item.ctx, spec=item.spec; prep(ctx);
     ctx.strokeStyle=colorFor(spec,.16);ctx.lineWidth=1;ctx.setLineDash([2,5]);
@@ -222,9 +277,11 @@ function initMathematicalMotion() {
       const rx=46+ring*20, ry=18+ring*15, tilt=ring*.35+phase*.06;
       ctx.strokeStyle=colorFor(spec,.42-ring*.06);ctx.lineWidth=1.15;
       ctx.beginPath();
-      for(let t=0;t<=TAU+.08;t+=.08){
-        const x=rx*Math.cos(t), y=ry*Math.sin(t), px=x*Math.cos(tilt)-y*Math.sin(tilt), py=x*Math.sin(tilt)+y*Math.cos(tilt);
-        if(t===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
+      const cos=Math.cos(tilt),sin=Math.sin(tilt);
+      for(let i=0;i<orbitSamples.length;i++){
+        const x=rx*orbitSamples[i][0],y=ry*orbitSamples[i][1];
+        const px=x*cos-y*sin,py=x*sin+y*cos;
+        if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
       }
       ctx.stroke();
     }
@@ -233,17 +290,25 @@ function initMathematicalMotion() {
     ctx.strokeStyle=colorFor(spec,.34);ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(-114,0);ctx.lineTo(114,0);ctx.moveTo(0,-83);ctx.lineTo(0,83);ctx.stroke();
     finish(ctx);
   }
+  // All thirteen fibres use the same angular samples and camera rotation.
+  const angles=[],cosU=[],sinU=[];
+  for(let t=0;t<=TAU+.06;t+=.065)angles.push(t);
   function drawHopf(item, phase){
     const ctx=item.ctx, spec=item.spec; prep(ctx);
+    const yaw=phase*.025,cosYaw=Math.cos(yaw),sinYaw=Math.sin(yaw);
+    for(let i=0;i<angles.length;i++){
+      const u=angles[i]+phase*.22;
+      cosU[i]=Math.cos(u);sinU[i]=Math.sin(u);
+    }
     ctx.strokeStyle=colorFor(spec,.14);ctx.lineWidth=1;ctx.beginPath();ctx.ellipse(0,0,112,60,0,0,TAU);ctx.stroke();
     for(let fibre=0;fibre<13;fibre++){
       const offset=fibre/13*TAU, hueAlpha=.2+(fibre%4)*.045;
       ctx.strokeStyle=colorFor(spec,hueAlpha);ctx.lineWidth=fibre%3===0?1.55:1;
       ctx.beginPath();
-      for(let t=0;t<=TAU+.06;t+=.065){
-        const u=t+phase*.22, v=offset+.58*Math.sin(t*2+phase*.33+fibre*.25);
-        const R=59, r=22, x3=(R+r*Math.cos(v))*Math.cos(u), y3=(R+r*Math.cos(v))*Math.sin(u), z3=r*Math.sin(v);
-        const yaw=phase*.025, x=x3*Math.cos(yaw)-z3*Math.sin(yaw), z=x3*Math.sin(yaw)+z3*Math.cos(yaw);
+      for(let i=0;i<angles.length;i++){
+        const t=angles[i],v=offset+.58*Math.sin(t*2+phase*.33+fibre*.25);
+        const radius=59+22*Math.cos(v),x3=radius*cosU[i],y3=radius*sinU[i],z3=22*Math.sin(v);
+        const x=x3*cosYaw-z3*sinYaw,z=x3*sinYaw+z3*cosYaw;
         const scale=1/(1+z/290), px=x*scale, py=(y3*.63-z*.22)*scale;
         if(t===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
       }
@@ -353,74 +418,97 @@ function initMathematicalMotion() {
   resumeVisuals();
 
   /* A low-resolution Mandelbrot / Julia / hyperbolic cycle, close to the old idle effect. */
-  let fractalCanvas=null, fractalCtx=null, fractalRaf=0, fractalTimer=0, idleTimer=0, fractalActive=false, fractalKind=-1, lastFractal=0;
-  const fractalKinds=['mandelbrot','julia','hyperbolic'];
+  let fractalCanvas=null, fractalCtx=null, fractalRaf=0, fractalTimer=0, idleTimer=0, fractalActive=false, fractalKind=-1;
   function ensureFractal(){
     if(fractalCanvas)return;
     fractalCanvas=document.createElement('canvas');fractalCanvas.id='fractal-overlay';fractalCanvas.setAttribute('aria-hidden','true');
-    fractalCtx=fractalCanvas.getContext('2d',{alpha:true});body.appendChild(fractalCanvas);resizeFractal();
+    fractalCtx=fractalCanvas.getContext('2d',{alpha:true});body.appendChild(fractalCanvas);
   }
   function resizeFractal(){
     if(!fractalCanvas)return;
     fractalCanvas.width=Math.min(520,Math.max(260,Math.floor(window.innerWidth*.48)));
     fractalCanvas.height=Math.min(360,Math.max(180,Math.floor(window.innerHeight*.38)));
-    frameImage=null;
   }
-  // Render in short cancellable slices; never hold up scrolling for a whole image.
-  let frameTask=0, frameEpoch=0, frameImage=null;
-  function hueToRgb(p0,q0,tc){if(tc<0)tc+=6;if(tc>6)tc-=6;if(tc<1)return p0+(q0-p0)*6*tc;if(tc<3)return q0;if(tc<4)return p0+(q0-p0)*(4-tc);return p0;}
+  // Request a single frame at a time. Transfer the buffer instead of copying it.
+  let frameTask=0,frameEpoch=0,spare=null,worker=null,workerFailed=false;
+  function finishFrame({pixels,w,h,now,epoch}){
+    if(epoch!==frameEpoch||!fractalActive||blocked())return;
+    fractalCtx.putImageData(new ImageData(pixels,w,h),0,0);
+    spare=pixels;
+    frameTask=setTimeout(()=>{frameTask=0;if(epoch===frameEpoch&&fractalActive&&!blocked())fractalRaf=requestAnimationFrame(renderFractal);},Math.max(0,72-(performance.now()-now)));
+  }
+  function releaseWorker(){worker?.terminate();worker=null;}
+  window.addEventListener('pagehide',releaseWorker);
   function renderFractal(now){
     fractalRaf=0;
-    if(!fractalCtx||!fractalCanvas||!fractalActive||blocked())return;
-    const epoch=frameEpoch;
+    if(!fractalCtx||!fractalActive||blocked())return;
     const w=fractalCanvas.width,h=fractalCanvas.height;
-    if(!frameImage||frameImage.width!==w||frameImage.height!==h)frameImage=fractalCtx.createImageData(w,h);
-    const img=frameImage,data=img.data;
-    const t=now/1000,maxIter=48,zoom=1.05+.08*Math.sin(t*.18),kind=fractalKinds[fractalKind];
-    const cJReal=-.79+Math.sin(t*.12)*.08,cJImag=.15+Math.cos(t*.1)*.07;
-    let py=0;
+    const pixels=spare?.length===4*w*h?spare:new Uint8ClampedArray(4*w*h);
+    spare=null;
+    const frame={pixels,w,h,now,kind:fractalKind,epoch:frameEpoch};
+    if(scriptURL&&window.Worker&&!workerFailed){
+      try{
+        if(!worker){
+          worker=new Worker(scriptURL);
+          worker.onmessage=event=>finishFrame(event.data);
+          worker.onerror=event=>{
+            if(event.currentTarget!==worker)return;
+            releaseWorker();workerFailed=true;
+            if(fractalActive&&!blocked())fractalRaf=requestAnimationFrame(renderFractal);
+          };
+        }
+        worker.postMessage(frame,[pixels.buffer]);
+        return;
+      }catch{releaseWorker();workerFailed=true;}
+    }
+    // If workers are unavailable, yield between small batches of rows.
+    let row=0;
     function slice(){
-      frameTask=0;
-      if(epoch!==frameEpoch||!fractalActive||blocked())return;
-      const deadline=performance.now()+3;
-      do {
-      for(let px=0;px<w;px++){
-        const i=(py*w+px)*4, sx=(px-w*.52)/(w*.30*zoom), sy=(py-h*.5)/(w*.30*zoom);
-        let zx,zy,cx,cy;
-        if(kind==='julia'){zx=sx;zy=sy;cx=cJReal;cy=cJImag;}
-        else if(kind==='hyperbolic'){const rr=Math.hypot(sx,sy),aa=Math.atan2(sy,sx)+t*.025;cx=1.46*Math.tanh(rr*.72)*Math.cos(aa);cy=1.46*Math.tanh(rr*.72)*Math.sin(aa);zx=sx*.52;zy=sy*.52;}
-        else {zx=0;zy=0;cx=sx-.54;cy=sy;}
-        let iter=0;
-        for(;iter<maxIter&&zx*zx+zy*zy<4;iter++){const xx=zx*zx-zy*zy+cx;zy=2*zx*zy+cy;zx=xx;}
-        if(iter===maxIter){data[i+3]=0;continue;}
-        const hue=(fractalKind*112+iter*8.8+t*9+Math.hypot(sx,sy)*18)%360, light=48+Math.min(25,iter*.6), alpha=Math.min(150,20+iter*3.2);
-        const h0=hue/60,s0=.92,l0=light/100;
-        const q=l0<.5?l0*(1+s0):l0+s0-l0*s0,p=2*l0-q;
-        data[i]=Math.round(hueToRgb(p,q,h0+2)*255);data[i+1]=Math.round(hueToRgb(p,q,h0)*255);data[i+2]=Math.round(hueToRgb(p,q,h0-2)*255);data[i+3]=Math.round(alpha);
-      }
-
-        py++;
-      } while(py<h&&performance.now()<deadline);
-      if(py<h){frameTask=setTimeout(slice,0);return;}
-      fractalCtx.putImageData(img,0,0);
-      frameTask=setTimeout(()=>{frameTask=0;if(epoch===frameEpoch&&fractalActive&&!blocked())fractalRaf=requestAnimationFrame(renderFractal);},Math.max(0,72-(performance.now()-now)));
+      if(frame.epoch!==frameEpoch||!fractalActive||blocked())return;
+      const deadline=performance.now()+2;
+      do{
+        const last=Math.min(row+4,h);
+        paintRows(pixels,w,h,now,frame.kind,row,last);
+        row=last;
+      }while(row<h&&performance.now()<deadline);
+      if(row<h)frameTask=setTimeout(slice,0);
+      else finishFrame(frame);
     }
     slice();
   }
-  function stopFractal(){frameEpoch++;clearTimeout(frameTask);frameTask=0;fractalActive=false;clearTimeout(fractalTimer);cancelAnimationFrame(fractalRaf);fractalRaf=0;if(fractalCanvas)fractalCanvas.style.opacity='0';}
+  function stopFractal(){
+    if(!fractalActive)return;
+    frameEpoch++;fractalActive=false;
+    clearTimeout(frameTask);clearTimeout(fractalTimer);cancelAnimationFrame(fractalRaf);
+    if(fractalCanvas)fractalCanvas.style.opacity='0';
+  }
   function startFractal(){
     if(fractalActive||blocked())return;
-    ensureFractal();resizeFractal();fractalKind=(fractalKind+1)%fractalKinds.length;fractalActive=true;fractalCanvas.style.opacity='.22';lastFractal=0;renderFractal(performance.now());
+    ensureFractal();resizeFractal();fractalKind=(fractalKind+1)%fractalKinds.length;fractalActive=true;fractalCanvas.style.opacity='.22';renderFractal(performance.now());
     fractalTimer=setTimeout(()=>{stopFractal();armIdle();},10500);
   }
-  function armIdle(){stopFractal();clearTimeout(idleTimer);if(!blocked())idleTimer=setTimeout(startFractal,5200);}
-  ['pointermove','pointerdown','wheel','touchstart','keydown','scroll'].forEach(event=>window.addEventListener(event,armIdle,{passive:true}));
-  window.addEventListener('resize',armIdle,{passive:true});
-  reduced.addEventListener?.('change',()=>{armIdle();resumeVisuals();});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)stopFractal();armIdle();resumeVisuals();});
-  document.getElementById('toggleFancyMode')?.addEventListener('click',()=>setTimeout(()=>{armIdle();resumeVisuals();},0));
-  room?.addEventListener('close',()=>setTimeout(()=>{armIdle();resumeVisuals();},0));
-  new MutationObserver(()=>{if(blocked())stopFractal();else{armIdle();resumeVisuals();}}).observe(body,{attributes:true,attributeFilter:['class']});
+  // Update a deadline on input rather than rebuilding timers on every mouse move.
+  let idleDeadline=0;
+  function checkIdle(){
+    const remaining=idleDeadline-performance.now();
+    if(remaining>0){idleTimer=setTimeout(checkIdle,remaining);return;}
+    idleTimer=0;startFractal();
+  }
+  function armIdle(){
+    stopFractal();idleDeadline=performance.now()+5200;
+    if(!idleTimer&&!blocked())idleTimer=setTimeout(checkIdle,5200);
+  }
+  function syncMotion(){
+    if(blocked()){
+      clearTimeout(idleTimer);idleTimer=0;stopFractal();
+      if(document.hidden)releaseWorker();
+    }else{armIdle();resumeVisuals();}
+  }
+  ['pointermove','pointerdown','wheel','touchstart','keydown','resize'].forEach(event=>window.addEventListener(event,armIdle,{passive:true}));
+  reduced.addEventListener?.('change',syncMotion);
+  document.addEventListener('visibilitychange',syncMotion);
+  // The existing body classes also signal scrolling, the dialog and Fancy mode.
+  new MutationObserver(syncMotion).observe(body,{attributes:true,attributeFilter:['class']});
   armIdle();
 
 }
@@ -435,9 +523,8 @@ function initGeometryAndMedia(){
   function layer(id,canvas){const host=document.createElement('div');host.className='geometry-layer';host.dataset.geometry=id;host.append(canvas);backdrop.append(host);layers.set(id,host);}
   if(base)layer('about',base);
   const palette=['#7affe288','#bf81ff80','#ff84dd78'];
-  function artwork(kind){
-    const canvas=document.createElement('canvas');canvas.width=canvas.height=960;
-    const ctx=canvas.getContext('2d');if(!ctx)return canvas;
+  function artwork(kind,canvas){
+    const ctx=canvas.getContext('2d');if(!ctx)return;
     ctx.translate(480,480);ctx.lineWidth=1.1;ctx.lineJoin='round';
     function path(points,color=0){ctx.strokeStyle=palette[color%3];ctx.beginPath();let first=true;for(const point of points){if(!point){first=true;continue;}if(first){ctx.moveTo(...point);first=false;}else ctx.lineTo(...point);}ctx.stroke();}
     if(kind==='mathematics'){
@@ -459,10 +546,39 @@ function initGeometryAndMedia(){
     }
     // Bake the soft edge into the pixels once, without a live CSS blur or mask.
     ctx.globalCompositeOperation='destination-in';const fade=ctx.createRadialGradient(0,0,160,0,0,475);fade.addColorStop(0,'#fff');fade.addColorStop(1,'transparent');ctx.fillStyle=fade;ctx.fillRect(-480,-480,960,960);
-    return canvas;
   }
-  ['mathematics','music','photography'].forEach(id=>layer(id,artwork(id)));
-  function select(id){if(!layers.has(id))id='about';if(backdrop.dataset.active===id)return;backdrop.dataset.active=id;layers.forEach((host,key)=>host.classList.toggle('is-current',key===id));}
+  // Keep the layer order and transitions. Paint hidden canvases only in spare time
+  // or synchronously just before they are first selected.
+  const unpainted=new Map();
+  for(const name of ['mathematics','music','photography']){
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=960;
+    layer(name,canvas);unpainted.set(name,canvas);
+  }
+  function prepare(name){
+    const canvas=unpainted.get(name);
+    if(!canvas)return;
+    artwork(name,canvas);unpainted.delete(name);
+  }
+  let artPending=false;
+  function scheduleArtwork(){
+    if(artPending||!unpainted.size||document.hidden||body.classList.contains('is-scrolling'))return;
+    artPending=true;
+    if(window.requestIdleCallback)window.requestIdleCallback(prepareNext);
+    else setTimeout(prepareNext,100);
+  }
+  function prepareNext(){
+    artPending=false;
+    if(!unpainted.size||document.hidden||body.classList.contains('is-scrolling'))return;
+    prepare(unpainted.keys().next().value);
+    scheduleArtwork();
+  }
+  scheduleArtwork();
+  function select(id){
+    if(!layers.has(id))id='about';
+    if(backdrop.dataset.active===id)return;
+    prepare(id);backdrop.dataset.active=id;
+    layers.forEach((host,key)=>host.classList.toggle('is-current',key===id));
+  }
   select('about');
   const sections=[...document.querySelectorAll('main>.section')];
   let geometryObserver,resizeTimer;
@@ -474,35 +590,71 @@ function initGeometryAndMedia(){
   }
   observeGeometry();window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(observeGeometry,160);},{passive:true});
   // Pause expensive decorative repaint while scrolling, resuming only once at rest.
-  let scrollTimer=0,lastScroll=-Infinity;
-  window.addEventListener('scroll',()=>{lastScroll=performance.now();if(!body.classList.contains('is-scrolling'))body.classList.add('is-scrolling');clearTimeout(scrollTimer);scrollTimer=setTimeout(()=>body.classList.remove('is-scrolling'),150);},{passive:true});
+  let scrolling=false,lastScroll=-Infinity;
+  function finishScroll(){
+    const remaining=150-(performance.now()-lastScroll);
+    if(remaining>0){setTimeout(finishScroll,remaining);return;}
+    scrolling=false;body.classList.remove('is-scrolling');
+    scheduleArtwork();
+  }
+  window.addEventListener('scroll',()=>{
+    lastScroll=performance.now();
+    if(scrolling)return;
+    scrolling=true;body.classList.add('is-scrolling');
+    setTimeout(finishScroll,150);
+  },{passive:true});
   const accents=new IntersectionObserver(entries=>entries.forEach(e=>e.target.classList.toggle('motion-paused',!e.isIntersecting)),{rootMargin:'60px'});
   document.querySelectorAll('h1,.section-title,.subsection-title').forEach(el=>accents.observe(el));
 
-  // Warm the first pair ahead of the music section; limit network/JS startup concurrency.
+  // Keep the original players and fade-in, but skip embeds passed during a fast scroll.
   const players=[...document.querySelectorAll('.spotify-wrapper iframe[data-src]')];
-  const queue=[];let busy=0,pumpTimer=0;
-  function enqueue(frame){if(!frame||frame.dataset.started||queue.includes(frame))return;queue.push(frame);schedulePump();}
-  function schedulePump(){clearTimeout(pumpTimer);pumpTimer=setTimeout(pump,180);}
+  const pending=new Set();
+  let busy=0,pumpTimer=0;
+  function schedulePump(){
+    if(pumpTimer||document.hidden||!pending.size||busy>=2)return;
+    pumpTimer=setTimeout(pump,180);
+  }
   function pump(){
-    if(document.hidden||performance.now()-lastScroll<220){schedulePump();return;}
-    while(busy<2&&queue.length){const frame=queue.shift();if(frame.dataset.started)continue;busy++;frame.dataset.started='true';let finished=false;
+    pumpTimer=0;
+    if(document.hidden||!pending.size)return;
+    if(performance.now()-lastScroll<220){schedulePump();return;}
+    // Prioritise what's visible. Perform all layout reads before starting any loads.
+    const candidates=Array.from(pending,frame=>{
+      const rect=frame.getBoundingClientRect();
+      return {frame,distance:Math.max(0,rect.top-innerHeight,-rect.bottom)};
+    }).sort((a,b)=>a.distance-b.distance);
+    for(const {frame} of candidates){
+      if(busy>=2)break;
+      pending.delete(frame);
+      if(frame.dataset.started)continue;
+      nearPlayers.unobserve(frame);
+      busy++;frame.dataset.started='true';let finished=false;
       const done=()=>{if(finished)return;finished=true;busy--;clearTimeout(timeout);schedulePump();};
       const timeout=setTimeout(done,10000);
       frame.addEventListener('load',()=>{frame.closest('.spotify-wrapper').classList.add('player-ready');done();},{once:true});
       frame.src=frame.dataset.src;
     }
   }
-  const nearPlayers=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){enqueue(e.target.querySelector('iframe'));nearPlayers.unobserve(e.target);}}),{rootMargin:'800px'});
-  document.querySelectorAll('.spotify-wrapper').forEach(p=>nearPlayers.observe(p));
-  const warmMusic=()=>players.slice(0,2).forEach(enqueue);
-  const music=document.getElementById('music');
-  const nearMusic=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){warmMusic();nearMusic.disconnect();}},{rootMargin:'1000px'});nearMusic.observe(music);
+  const nearPlayers=new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries){
+      if(isIntersecting&&!target.dataset.started)pending.add(target);
+      else pending.delete(target);
+    }
+    schedulePump();
+  },{rootMargin:'800px 0px'});
+  players.forEach(frame=>nearPlayers.observe(frame));
+  function warmMusic(){
+    for(const frame of players.slice(0,2))if(!frame.dataset.started)pending.add(frame);
+    schedulePump();
+  }
+  // Start warming the first pair on approach or explicit navigation, not on page load.
+  const nearMusic=new IntersectionObserver(entries=>{
+    if(entries.some(entry=>entry.isIntersecting)){warmMusic();nearMusic.disconnect();}
+  },{rootMargin:'1000px 0px'});
+  nearMusic.observe(document.getElementById('music'));
   const musicLink=document.querySelector('nav a[href="#music"]');
   musicLink?.addEventListener('pointerenter',warmMusic,{once:true});musicLink?.addEventListener('focus',warmMusic,{once:true});musicLink?.addEventListener('click',warmMusic);
-  function warmAfterLoad(){setTimeout(()=>{if(navigator.connection?.saveData)return;warmMusic();},2500);}
-  if(document.readyState==='complete')warmAfterLoad();else window.addEventListener('load',warmAfterLoad,{once:true});
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedulePump();});
+  document.addEventListener('visibilitychange',schedulePump);
   document.querySelectorAll('.seminar-preview').forEach(button=>button.addEventListener('click',()=>{
     const frame=button.parentElement.querySelector('iframe');if(!frame)return;
     const videoURL=new URL(frame.dataset.src);videoURL.searchParams.set("autoplay","1");frame.src=videoURL.href;frame.hidden=false;button.hidden=true;frame.focus();
@@ -515,3 +667,4 @@ function initGeometryAndMedia(){
   gallery.addEventListener('touchcancel',()=>{touchStart=null;},{passive:true});
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initGeometryAndMedia,{once:true});else initGeometryAndMedia();
+})();
