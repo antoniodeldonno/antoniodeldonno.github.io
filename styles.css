@@ -162,7 +162,7 @@ body.sobrio-mode #fractal-overlay,body.room-open #fractal-overlay{opacity:0!impo
 .seminar-playlist-card>*{position:relative;z-index:1}.seminar-playlist-card h4{font-size:1.3rem;font-weight:400;line-height:1.25;margin:10px 0 0}.seminar-playlist-note{margin:10px 0 0;color:#bdb8d3;font-size:1rem}.seminar-playlist-card .youtube-wrapper{margin:16px 0 0}
 @media(max-width:700px){.seminar-playlist-card{padding:14px}.seminar-playlist-card h4{font-size:1.15rem}}
 /* Suspend invisible effects without changing the visible design. */
-.section.motion-offscreen::before,.section.motion-offscreen::after,.section.motion-offscreen *,.section.motion-offscreen *::before,.section.motion-offscreen *::after{animation-play-state:paused!important}
+.motion-offscreen :is(.hologram,.featured-record-frame)::after,.motion-offscreen .featured-record-frame::before{animation-play-state:paused!important}
 body.is-backgrounded *::before,body.is-backgrounded *::after,body.is-backgrounded::after{animation-play-state:paused!important}
 .container,.section-list li,.thoughts-paper{overflow-wrap:anywhere}
 @media(max-width:400px){.container{padding-inline:14px}.thoughts-paper{padding-inline:22px}.slideshow-container{height:clamp(260px,90vw,380px)}}
@@ -181,13 +181,14 @@ body.is-backgrounded *::before,body.is-backgrounded *::after,body.is-backgrounde
 header h1,.section-title,.subsection-title{animation:title-shine 9s ease-in-out infinite;filter:none}
 .section-title::after,.subsection-title::after{box-shadow:0 0 9px #5ffff150}
 .motion-paused,.motion-paused::after{animation-play-state:paused!important}
-body.is-scrolling *,body.is-scrolling *::before,body.is-scrolling *::after,body.is-scrolling::before{animation-play-state:paused!important}
+/* Only pause paint-driven accents. Composited layers keep their clocks while scrolling. */
+body.is-scrolling :is(h1,.section-title,.subsection-title){animation-play-state:paused!important}
 #geometry-backdrop{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;contain:strict}
 .geometry-layer{position:absolute;inset:0;opacity:0;visibility:hidden;transition:opacity 1.3s ease,visibility 1.3s;pointer-events:none}
 .geometry-layer.is-current{opacity:.6;visibility:visible}
-#geometry-backdrop canvas,#geometry-backdrop #hyperbolic-field{position:absolute;width:min(1120px,130vw);height:auto;aspect-ratio:1;right:-24%;top:calc(50% - min(560px,65vw));z-index:auto;opacity:1;animation:geometry-float 38s ease-in-out infinite alternate;animation-play-state:paused;transition:none;will-change:transform}
+#geometry-backdrop canvas,#geometry-backdrop #hyperbolic-field{position:absolute;width:min(1120px,130vw);height:auto;aspect-ratio:1;right:-24%;top:calc(50% - min(560px,65vw));z-index:auto;opacity:1;animation:geometry-float 38s ease-in-out infinite alternate;animation-play-state:paused;transition:none}
 #geometry-backdrop #hyperbolic-field{animation-name:hyperbolic-turn;animation-duration:140s;animation-timing-function:linear;animation-direction:normal}
-.geometry-layer.is-current canvas,#geometry-backdrop .is-current #hyperbolic-field{animation-play-state:running}
+#geometry-backdrop .geometry-layer.is-current canvas,#geometry-backdrop .is-current #hyperbolic-field{animation-play-state:running}
 @keyframes geometry-float{from{transform:rotate(-8deg) scale(.97) translate3d(-1%,1%,0)}to{transform:rotate(9deg) scale(1.06) translate3d(1%,-1%,0)}}
 body.sobrio-mode #geometry-backdrop{display:none}
 body.room-open #geometry-backdrop canvas{animation-play-state:paused!important}
@@ -210,16 +211,16 @@ body.room-open #geometry-backdrop{opacity:.15}
 
 /* Mobile composition, with the same typography, colors and quiet geometry. */
 @media(max-width:768px){
-  html{scroll-padding-top:82px}
+  html{scroll-padding-top:calc(max(12px,env(safe-area-inset-top)) + 60px)}
   body{line-height:1.55}
   .container{width:100%;max-width:640px;padding:12px 22px}
-  header{padding:90px 0 24px}
+  header{padding:calc(max(12px,env(safe-area-inset-top)) + 78px) 0 24px}
   header h1{font-size:clamp(2rem,8vw,2.65rem);line-height:1.05;letter-spacing:0;margin:0}
   .hamburger{top:max(12px,env(safe-area-inset-top));left:max(16px,env(safe-area-inset-left));width:44px;height:44px;z-index:60;background:#0d1324;box-shadow:0 3px 14px #0005}
   #toggleFancyMode{top:max(12px,env(safe-area-inset-top));right:max(16px,env(safe-area-inset-right));min-height:44px;padding:8px 12px;font-size:1rem;background:#0d1324;z-index:60}
-  nav ul{top:calc(max(12px,env(safe-area-inset-top)) + 54px);left:16px;right:16px;max-height:calc(100dvh - 86px - env(safe-area-inset-top));padding:12px;gap:8px;background:#0d1324;z-index:59;border-radius:8px;overflow-y:auto;flex-wrap:nowrap;justify-content:flex-start}
+  nav ul{top:calc(max(12px,env(safe-area-inset-top)) + 54px);left:16px;right:16px;max-height:calc(100dvh - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom));padding:12px;gap:8px;background:#0d1324;z-index:59;border-radius:8px;overflow-y:auto;flex-wrap:nowrap;justify-content:flex-start}
   nav a{min-height:44px;padding:8px 14px;font-size:1.25rem;line-height:1.35}nav li{flex-shrink:0}nav a:hover,nav a[aria-current]{transform:none}
-  .section{padding:22px 0 28px;margin:10px 0;scroll-margin-top:70px}
+  .section{padding:22px 0 28px;margin:10px 0;scroll-margin-top:0}
   .section-title{font-size:2rem;line-height:1.15;margin-bottom:20px}
   .subsection-title{font-size:1.55rem;line-height:1.2;margin:28px 0 12px}
   .section-body,.section-list li{font-size:1.25rem;line-height:1.5}
@@ -279,3 +280,25 @@ body.sobrio-mode .featured-record-frame::before,body.sobrio-mode .featured-recor
 @media(prefers-reduced-motion:reduce){.featured-record-frame::before,.featured-record-frame::after{animation:none;transform:none}}
 
 @container(max-width:299px){.featured-record-frame iframe{height:calc(100cqw + 144px)}}
+
+/* Research uses the existing list typography and link colours. */
+.section-list .publications{list-style:none;padding:0}
+.section-list .publications li{margin:1em 0;padding:0;line-height:1.45}
+.publications span{white-space:nowrap}
+.publications sub{line-height:0}
+.section{contain:layout paint}
+@media (max-width:768px){
+  main .container{padding-left:max(22px,env(safe-area-inset-left));padding-right:max(22px,env(safe-area-inset-right))}
+  nav ul{left:max(16px,env(safe-area-inset-left));right:max(16px,env(safe-area-inset-right))}
+  footer{padding-bottom:calc(20px + env(safe-area-inset-bottom))}
+  #thoughts-key{bottom:calc(22px + env(safe-area-inset-bottom))}
+  .section-list .publications li{line-height:1.4}
+}
+@media (max-width:360px){main .container{padding-left:max(18px,env(safe-area-inset-left));padding-right:max(18px,env(safe-area-inset-right))}}
+@media (pointer:coarse){button,nav a,#gif-toggle{touch-action:manipulation}.player-direct{min-height:44px}}
+@media (orientation:landscape) and (max-height:500px){
+  .slideshow-container{height:clamp(170px,calc(100svh - 104px),380px)}
+  .hamburger{left:max(16px,env(safe-area-inset-left))}
+  #toggleFancyMode{right:max(16px,env(safe-area-inset-right))}
+  main .container{padding-left:max(22px,env(safe-area-inset-left));padding-right:max(22px,env(safe-area-inset-right))}
+}
