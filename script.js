@@ -1,42 +1,3 @@
-/* The same file runs in a dedicated worker for the idle background.
-   No DOM, network requests or rendering loops are started in the worker. */
-(() => {
-  'use strict';
-  const fractalKinds=['mandelbrot','julia','hyperbolic'];
-  function hueToRgb(p0,q0,tc){if(tc<0)tc+=6;if(tc>6)tc-=6;if(tc<1)return p0+(q0-p0)*6*tc;if(tc<3)return q0;if(tc<4)return p0+(q0-p0)*(4-tc);return p0;}
-  function paintRows(data,w,h,now,fractalKind,first,last){
-    const t=now/1000,maxIter=48,zoom=1.05+.08*Math.sin(t*.18),kind=fractalKinds[fractalKind];
-    const cJReal=-.79+Math.sin(t*.12)*.08,cJImag=.15+Math.cos(t*.1)*.07;
-    const scale=1/(w*.30*zoom);
-    for(let py=first;py<last;py++){
-      const sy=(py-h*.5)*scale;
-      for(let px=0;px<w;px++){
-        const i=(py*w+px)*4, sx=(px-w*.52)*scale;
-        let zx,zy,cx,cy;
-        if(kind==='julia'){zx=sx;zy=sy;cx=cJReal;cy=cJImag;}
-        else if(kind==='hyperbolic'){const rr=Math.hypot(sx,sy),aa=Math.atan2(sy,sx)+t*.025;cx=1.46*Math.tanh(rr*.72)*Math.cos(aa);cy=1.46*Math.tanh(rr*.72)*Math.sin(aa);zx=sx*.52;zy=sy*.52;}
-        else {zx=0;zy=0;cx=sx-.54;cy=sy;}
-        let iter=0;
-        for(;iter<maxIter&&zx*zx+zy*zy<4;iter++){const xx=zx*zx-zy*zy+cx;zy=2*zx*zy+cy;zx=xx;}
-        if(iter===maxIter){data[i+3]=0;continue;}
-        const hue=(fractalKind*112+iter*8.8+t*9+Math.hypot(sx,sy)*18)%360, light=48+Math.min(25,iter*.6), alpha=Math.min(150,20+iter*3.2);
-        const h0=hue/60,s0=.92,l0=light/100;
-        const q=l0<.5?l0*(1+s0):l0+s0-l0*s0,p=2*l0-q;
-        data[i]=Math.round(hueToRgb(p,q,h0+2)*255);data[i+1]=Math.round(hueToRgb(p,q,h0)*255);data[i+2]=Math.round(hueToRgb(p,q,h0-2)*255);data[i+3]=Math.round(alpha);
-      }
-    }
-  }
-  if(typeof document==='undefined'){
-    self.onmessage=({data:{w,h,now,kind,epoch,buffer}})=>{
-      const pixels=new Uint8ClampedArray(buffer);
-      paintRows(pixels,w,h,now,kind,0,h);
-      self.postMessage({pixels,w,h,now,epoch},[buffer]);
-    };
-    return;
-  }
-  const workerURL=document.currentScript?.src;
-  const compact=matchMedia('(max-width:768px), (pointer:coarse)');
-
 /* All original links, photographs and EmailJS configuration are retained. */
 (() => {
   'use strict';
@@ -83,10 +44,6 @@
       const opened = nav.classList.toggle('active');
       hamburger.setAttribute('aria-expanded',String(opened));hamburger.textContent=opened?'×':'☰';
     });
-    document.addEventListener('pointerdown',event=>{
-      if(nav.classList.contains('active')&&!event.target.closest('nav'))closeNav();
-    },{passive:true});
-    matchMedia('(max-width:768px)').addEventListener('change',closeNav);
     document.querySelectorAll('nav a').forEach(link => {
       link.addEventListener('click',()=>{
         closeNav();
@@ -136,8 +93,7 @@
       const token=++navigationToken,target=requested,img=load(target);
       try { await img.decode(); } catch {}
       if(token!==navigationToken)return;
-      index=target;
-      if(!navigator.connection?.saveData){load(index+1);if(!compact.matches)load(index-1);}
+      index=target;load(index+1);load(index-1);
       [...slides.children].forEach((slide,i)=>{slide.classList.toggle('active',i===index);slide.setAttribute('aria-hidden',String(i!==index));});
       [...dots.children].forEach((dot,i)=>{dot.classList.toggle('active',i===index);dot.setAttribute('aria-pressed',String(i===index));});
       playback();
@@ -152,7 +108,7 @@
     photography.addEventListener('focusout',e=>{focused=photography.contains(e.relatedTarget);playback();});
     pause.addEventListener('click',()=>{userPaused=!userPaused;explicitPlay=!userPaused;playback();});
     if ('IntersectionObserver' in window) {
-      new IntersectionObserver(entries=>{inView=entries[0].isIntersecting;if(inView&&!navigator.connection?.saveData)load(index+1);playback();},{threshold:.05}).observe(gallery);
+      new IntersectionObserver(entries=>{inView=entries[0].isIntersecting;if(inView)load(index+1);playback();},{threshold:.05}).observe(gallery);
     } else {inView=true;}
     fancy.addEventListener('click',()=>{
       const normal=body.classList.toggle('sobrio-mode');
@@ -354,19 +310,16 @@ function initMathematicalMotion() {
     else drawField(item,phase);
   }
   let visualRaf=0, visualLast=null;
-  const visualInterval=1000/(compact.matches?24:30);
+  const visualInterval=1000/30;
   const visibleMotifs=new Set();
   // Local clocks preserve each shape across scrolling and visibility pauses.
-  visuals.forEach(item=>{item.phase=0;item.lastTick=null;item.runTime=0;});
+  visuals.forEach(item=>{item.phase=0;item.lastTick=null;item.runTime=0;drawVisual(item,0);});
   const motifObserver=new IntersectionObserver(entries=>{
     entries.forEach(entry=>{
       const item=visuals.find(v=>v.canvas===entry.target);
       if(!item)return;
       item.lastTick=null;item.runTime=0;
-      if(entry.isIntersecting){
-        visibleMotifs.add(item);
-        if(!item.painted){drawVisual(item,item.phase);item.painted=true;}
-      }else visibleMotifs.delete(item);
+      if(entry.isIntersecting)visibleMotifs.add(item);else visibleMotifs.delete(item);
     });
     resumeVisuals();
   },{rootMargin:'120px'});
@@ -400,91 +353,74 @@ function initMathematicalMotion() {
   resumeVisuals();
 
   /* A low-resolution Mandelbrot / Julia / hyperbolic cycle, close to the old idle effect. */
-  let fractalCanvas=null, fractalCtx=null, fractalRaf=0, fractalTimer=0, idleTimer=0, fractalActive=false, fractalKind=-1;
+  let fractalCanvas=null, fractalCtx=null, fractalRaf=0, fractalTimer=0, idleTimer=0, fractalActive=false, fractalKind=-1, lastFractal=0;
+  const fractalKinds=['mandelbrot','julia','hyperbolic'];
   function ensureFractal(){
     if(fractalCanvas)return;
     fractalCanvas=document.createElement('canvas');fractalCanvas.id='fractal-overlay';fractalCanvas.setAttribute('aria-hidden','true');
-    fractalCtx=fractalCanvas.getContext('2d',{alpha:true});body.appendChild(fractalCanvas);
+    fractalCtx=fractalCanvas.getContext('2d',{alpha:true});body.appendChild(fractalCanvas);resizeFractal();
   }
   function resizeFractal(){
     if(!fractalCanvas)return;
-    fractalCanvas.width=Math.min(compact.matches?340:520,Math.max(260,Math.floor(window.innerWidth*.48)));
-    fractalCanvas.height=Math.min(compact.matches?300:360,Math.max(180,Math.floor(window.innerHeight*.38)));
-
+    fractalCanvas.width=Math.min(520,Math.max(260,Math.floor(window.innerWidth*.48)));
+    fractalCanvas.height=Math.min(360,Math.max(180,Math.floor(window.innerHeight*.38)));
+    frameImage=null;
   }
-  // Keep only one frame in flight and reuse its pixel buffer.
-  let frameTask=0,frameEpoch=0,buffer=null,worker=null,workerFailed=false;
-  function finishFrame(pixels,w,h,now,epoch){
-    if(epoch!==frameEpoch||!fractalActive||blocked())return;
-    fractalCtx.putImageData(new ImageData(pixels,w,h),0,0);
-    buffer=pixels.buffer;
-    const delay=(compact.matches?100:72)-(performance.now()-now);
-    frameTask=setTimeout(()=>{fractalRaf=requestAnimationFrame(renderFractal);},Math.max(0,delay));
-  }
+  // Render in short cancellable slices; never hold up scrolling for a whole image.
+  let frameTask=0, frameEpoch=0, frameImage=null;
+  function hueToRgb(p0,q0,tc){if(tc<0)tc+=6;if(tc>6)tc-=6;if(tc<1)return p0+(q0-p0)*6*tc;if(tc<3)return q0;if(tc<4)return p0+(q0-p0)*(4-tc);return p0;}
   function renderFractal(now){
     fractalRaf=0;
-    if(!fractalCtx||!fractalActive||blocked())return;
-    const epoch=frameEpoch,w=fractalCanvas.width,h=fractalCanvas.height;
-    if(!buffer||buffer.byteLength!==4*w*h)buffer=new ArrayBuffer(4*w*h);
-    if(!workerFailed&&workerURL&&window.Worker){
-      try{
-        if(!worker){
-          worker=new Worker(workerURL);
-          worker.onmessage=({data})=>finishFrame(data.pixels,data.w,data.h,data.now,data.epoch);
-          worker.onerror=event=>{
-            event.preventDefault();
-            if(event.currentTarget!==worker)return;
-            worker.terminate();worker=null;workerFailed=true;
-            if(fractalActive&&!blocked())fractalRaf=requestAnimationFrame(renderFractal);
-          };
-        }
-        worker.postMessage({w,h,now,kind:fractalKind,epoch,buffer},[buffer]);
-        buffer=null;
-        return;
-      }catch{worker?.terminate();worker=null;workerFailed=true;}
-    }
-    // Where workers are unavailable, yield between small batches of rows.
-    const pixels=new Uint8ClampedArray(buffer);
-    let row=0;
+    if(!fractalCtx||!fractalCanvas||!fractalActive||blocked())return;
+    const epoch=frameEpoch;
+    const w=fractalCanvas.width,h=fractalCanvas.height;
+    if(!frameImage||frameImage.width!==w||frameImage.height!==h)frameImage=fractalCtx.createImageData(w,h);
+    const img=frameImage,data=img.data;
+    const t=now/1000,maxIter=48,zoom=1.05+.08*Math.sin(t*.18),kind=fractalKinds[fractalKind];
+    const cJReal=-.79+Math.sin(t*.12)*.08,cJImag=.15+Math.cos(t*.1)*.07;
+    let py=0;
     function slice(){
+      frameTask=0;
       if(epoch!==frameEpoch||!fractalActive||blocked())return;
-      const deadline=performance.now()+2;
-      do{
-        const end=Math.min(row+4,h);
-        paintRows(pixels,w,h,now,fractalKind,row,end);row=end;
-      }while(row<h&&performance.now()<deadline);
-      if(row<h)frameTask=setTimeout(slice,0);
-      else finishFrame(pixels,w,h,now,epoch);
+      const deadline=performance.now()+3;
+      do {
+      for(let px=0;px<w;px++){
+        const i=(py*w+px)*4, sx=(px-w*.52)/(w*.30*zoom), sy=(py-h*.5)/(w*.30*zoom);
+        let zx,zy,cx,cy;
+        if(kind==='julia'){zx=sx;zy=sy;cx=cJReal;cy=cJImag;}
+        else if(kind==='hyperbolic'){const rr=Math.hypot(sx,sy),aa=Math.atan2(sy,sx)+t*.025;cx=1.46*Math.tanh(rr*.72)*Math.cos(aa);cy=1.46*Math.tanh(rr*.72)*Math.sin(aa);zx=sx*.52;zy=sy*.52;}
+        else {zx=0;zy=0;cx=sx-.54;cy=sy;}
+        let iter=0;
+        for(;iter<maxIter&&zx*zx+zy*zy<4;iter++){const xx=zx*zx-zy*zy+cx;zy=2*zx*zy+cy;zx=xx;}
+        if(iter===maxIter){data[i+3]=0;continue;}
+        const hue=(fractalKind*112+iter*8.8+t*9+Math.hypot(sx,sy)*18)%360, light=48+Math.min(25,iter*.6), alpha=Math.min(150,20+iter*3.2);
+        const h0=hue/60,s0=.92,l0=light/100;
+        const q=l0<.5?l0*(1+s0):l0+s0-l0*s0,p=2*l0-q;
+        data[i]=Math.round(hueToRgb(p,q,h0+2)*255);data[i+1]=Math.round(hueToRgb(p,q,h0)*255);data[i+2]=Math.round(hueToRgb(p,q,h0-2)*255);data[i+3]=Math.round(alpha);
+      }
+
+        py++;
+      } while(py<h&&performance.now()<deadline);
+      if(py<h){frameTask=setTimeout(slice,0);return;}
+      fractalCtx.putImageData(img,0,0);
+      frameTask=setTimeout(()=>{frameTask=0;if(epoch===frameEpoch&&fractalActive&&!blocked())fractalRaf=requestAnimationFrame(renderFractal);},Math.max(0,72-(performance.now()-now)));
     }
     slice();
   }
-  function stopFractal(){
-    if(!fractalActive)return;
-    frameEpoch++;fractalActive=false;
-    clearTimeout(frameTask);clearTimeout(fractalTimer);cancelAnimationFrame(fractalRaf);
-    worker?.terminate();worker=null;
-    if(fractalCanvas)fractalCanvas.style.opacity='0';
-  }
+  function stopFractal(){frameEpoch++;clearTimeout(frameTask);frameTask=0;fractalActive=false;clearTimeout(fractalTimer);cancelAnimationFrame(fractalRaf);fractalRaf=0;if(fractalCanvas)fractalCanvas.style.opacity='0';}
   function startFractal(){
     if(fractalActive||blocked())return;
-    ensureFractal();resizeFractal();fractalKind=(fractalKind+1)%fractalKinds.length;fractalActive=true;fractalCanvas.style.opacity='.22';renderFractal(performance.now());
+    ensureFractal();resizeFractal();fractalKind=(fractalKind+1)%fractalKinds.length;fractalActive=true;fractalCanvas.style.opacity='.22';lastFractal=0;renderFractal(performance.now());
     fractalTimer=setTimeout(()=>{stopFractal();armIdle();},10500);
   }
-  function armIdle(){
-    stopFractal();clearTimeout(idleTimer);
-    if(!blocked())idleTimer=setTimeout(startFractal,5200);
-  }
-  // Scroll state is already tracked once on the body. Coalesce pointer events.
-  let inputFrame=0;
-  function onInput(){
-    if(inputFrame||body.classList.contains('is-scrolling'))return;
-    inputFrame=requestAnimationFrame(()=>{inputFrame=0;armIdle();});
-  }
-  ['pointermove','pointerdown','wheel','keydown','resize'].forEach(event=>window.addEventListener(event,onInput,{passive:true}));
+  function armIdle(){stopFractal();clearTimeout(idleTimer);if(!blocked())idleTimer=setTimeout(startFractal,5200);}
+  ['pointermove','pointerdown','wheel','touchstart','keydown','scroll'].forEach(event=>window.addEventListener(event,armIdle,{passive:true}));
+  window.addEventListener('resize',armIdle,{passive:true});
   reduced.addEventListener?.('change',()=>{armIdle();resumeVisuals();});
-  document.addEventListener('visibilitychange',()=>{armIdle();resumeVisuals();});
-  room?.addEventListener('close',()=>{armIdle();resumeVisuals();});
-  new MutationObserver(()=>{armIdle();resumeVisuals();}).observe(body,{attributes:true,attributeFilter:['class']});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stopFractal();armIdle();resumeVisuals();});
+  document.getElementById('toggleFancyMode')?.addEventListener('click',()=>setTimeout(()=>{armIdle();resumeVisuals();},0));
+  room?.addEventListener('close',()=>setTimeout(()=>{armIdle();resumeVisuals();},0));
+  new MutationObserver(()=>{if(blocked())stopFractal();else{armIdle();resumeVisuals();}}).observe(body,{attributes:true,attributeFilter:['class']});
   armIdle();
 
 }
@@ -525,14 +461,8 @@ function initGeometryAndMedia(){
     ctx.globalCompositeOperation='destination-in';const fade=ctx.createRadialGradient(0,0,160,0,0,475);fade.addColorStop(0,'#fff');fade.addColorStop(1,'transparent');ctx.fillStyle=fade;ctx.fillRect(-480,-480,960,960);
     return canvas;
   }
-  const artworkIds=new Set(['mathematics','music','photography']);
-  function select(id){
-    if(!artworkIds.has(id))id='about';
-    if(backdrop.dataset.active===id)return;
-    if(!layers.has(id))layer(id,artwork(id));
-    backdrop.dataset.active=id;
-    layers.forEach((host,key)=>host.classList.toggle('is-current',key===id));
-  }
+  ['mathematics','music','photography'].forEach(id=>layer(id,artwork(id)));
+  function select(id){if(!layers.has(id))id='about';if(backdrop.dataset.active===id)return;backdrop.dataset.active=id;layers.forEach((host,key)=>host.classList.toggle('is-current',key===id));}
   select('about');
   const sections=[...document.querySelectorAll('main>.section')];
   let geometryObserver,resizeTimer;
@@ -549,42 +479,30 @@ function initGeometryAndMedia(){
   const accents=new IntersectionObserver(entries=>entries.forEach(e=>e.target.classList.toggle('motion-paused',!e.isIntersecting)),{rootMargin:'60px'});
   document.querySelectorAll('h1,.section-title,.subsection-title').forEach(el=>accents.observe(el));
 
-  // Only start nearby players. Fast jumps past Music should cost no embeds.
-  const pending=new Set();
-  let busy=0,pumpTimer=0;
-  function schedulePump(){
-    clearTimeout(pumpTimer);
-    if(pending.size&&!document.hidden)pumpTimer=setTimeout(pump,100);
-  }
+  // Warm the first pair ahead of the music section; limit network/JS startup concurrency.
+  const players=[...document.querySelectorAll('.spotify-wrapper iframe[data-src]')];
+  const queue=[];let busy=0,pumpTimer=0;
+  function enqueue(frame){if(!frame||frame.dataset.started||queue.includes(frame))return;queue.push(frame);schedulePump();}
+  function schedulePump(){clearTimeout(pumpTimer);pumpTimer=setTimeout(pump,180);}
   function pump(){
-    if(document.hidden)return;
-    if(performance.now()-lastScroll<150){schedulePump();return;}
-    const limit=compact.matches||navigator.connection?.saveData?1:2;
-    // Read geometry before changing any frame URLs. Prioritise visible players.
-    const candidates=Array.from(pending,frame=>{
-      const rect=frame.getBoundingClientRect();
-      return {frame,distance:Math.max(0,rect.top-innerHeight,-rect.bottom)};
-    }).sort((a,b)=>a.distance-b.distance);
-    for(const {frame} of candidates){
-      if(busy>=limit)break;
-      pending.delete(frame);nearPlayers.unobserve(frame);busy++;
-      let finished=false;
+    if(document.hidden||performance.now()-lastScroll<220){schedulePump();return;}
+    while(busy<2&&queue.length){const frame=queue.shift();if(frame.dataset.started)continue;busy++;frame.dataset.started='true';let finished=false;
       const done=()=>{if(finished)return;finished=true;busy--;clearTimeout(timeout);schedulePump();};
       const timeout=setTimeout(done,10000);
       frame.addEventListener('load',()=>{frame.closest('.spotify-wrapper').classList.add('player-ready');done();},{once:true});
       frame.src=frame.dataset.src;
     }
   }
-  const margin=navigator.connection?.saveData?0:compact.matches?220:480;
-  const nearPlayers=new IntersectionObserver(entries=>{
-    for(const entry of entries){
-      if(entry.isIntersecting)pending.add(entry.target);
-      else pending.delete(entry.target);
-    }
-    schedulePump();
-  },{rootMargin:margin+'px 0px'});
-  document.querySelectorAll('.spotify-wrapper iframe[data-src]').forEach(frame=>nearPlayers.observe(frame));
-  document.addEventListener('visibilitychange',schedulePump);
+  const nearPlayers=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){enqueue(e.target.querySelector('iframe'));nearPlayers.unobserve(e.target);}}),{rootMargin:'800px'});
+  document.querySelectorAll('.spotify-wrapper').forEach(p=>nearPlayers.observe(p));
+  const warmMusic=()=>players.slice(0,2).forEach(enqueue);
+  const music=document.getElementById('music');
+  const nearMusic=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){warmMusic();nearMusic.disconnect();}},{rootMargin:'1000px'});nearMusic.observe(music);
+  const musicLink=document.querySelector('nav a[href="#music"]');
+  musicLink?.addEventListener('pointerenter',warmMusic,{once:true});musicLink?.addEventListener('focus',warmMusic,{once:true});musicLink?.addEventListener('click',warmMusic);
+  function warmAfterLoad(){setTimeout(()=>{if(navigator.connection?.saveData)return;warmMusic();},2500);}
+  if(document.readyState==='complete')warmAfterLoad();else window.addEventListener('load',warmAfterLoad,{once:true});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedulePump();});
   document.querySelectorAll('.seminar-preview').forEach(button=>button.addEventListener('click',()=>{
     const frame=button.parentElement.querySelector('iframe');if(!frame)return;
     const videoURL=new URL(frame.dataset.src);videoURL.searchParams.set("autoplay","1");frame.src=videoURL.href;frame.hidden=false;button.hidden=true;frame.focus();
@@ -592,9 +510,8 @@ function initGeometryAndMedia(){
 
   // Touch navigation for the gallery, without capturing vertical page scrolling.
   const gallery=document.querySelector('.slideshow-container');let touchStart=null;
-  gallery.addEventListener('touchstart',e=>{touchStart=e.touches.length===1&&!e.target.closest('button')?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null;},{passive:true});
+  gallery.addEventListener('touchstart',e=>{if(e.touches.length===1)touchStart={x:e.touches[0].clientX,y:e.touches[0].clientY};},{passive:true});
   gallery.addEventListener('touchend',e=>{if(!touchStart||!e.changedTouches.length)return;const dx=e.changedTouches[0].clientX-touchStart.x,dy=e.changedTouches[0].clientY-touchStart.y;touchStart=null;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.5)gallery.querySelector(dx<0?'.next':'.prev')?.click();},{passive:true});
   gallery.addEventListener('touchcancel',()=>{touchStart=null;},{passive:true});
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initGeometryAndMedia,{once:true});else initGeometryAndMedia();
-})();
